@@ -42,6 +42,8 @@ td, th { border: 1px solid var(--line); padding: 4px 10px; }
 .site-nav a { color: #a9c4d4; text-decoration: none; padding: 8px 12px; border-radius: 6px; font-size: .95rem; }
 .site-nav a:hover { color: #fff; background: rgba(255,255,255,.08); }
 .site-nav a[aria-current="page"] { color: #fff; background: var(--ess-blue); }
+.site-nav .nav-icon { display: inline-flex; align-items: center; margin-left: 4px; }
+.site-nav .nav-icon svg { display: block; }
 
 /* Footer */
 .site-footer { background: var(--header-bg); border-top: 1px solid var(--line); color: var(--muted); font-size: .9rem; }
