@@ -1,0 +1,989 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NMX walk-through</title>
+<meta name="description" content="Walk through NMX, the neutron macromolecular crystallography instrument at the European Spallation Source, and follow neutrons from the moderator to the detectors.">
+<style>
+  :root { --ink:#eaf6ff; --mute:#9db4c4; --line:rgba(127,212,255,.28); --panel:rgba(9,15,22,.84); --acc:#7fd4ff; --amber:#ffb454; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; overflow:hidden; background:#0a0f15; color:var(--ink); font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  #c { position:fixed; inset:0; width:100%; height:100%; display:block; cursor:crosshair; touch-action:none; }
+  button { font:inherit; color:inherit; cursor:pointer; }
+  a { color:var(--acc); }
+  kbd { display:inline-block; min-width:1.5em; padding:0 .35em; margin-right:.45em; border:1px solid var(--line); border-radius:4px; font:600 11px/1.6 ui-monospace,Menlo,monospace; color:var(--acc); text-align:center; background:rgba(127,212,255,.07); }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; backdrop-filter:blur(6px); }
+  #hud.hidden { display:none; }
+  #hud > * { position:fixed; z-index:2; }
+  #zone { top:14px; left:14px; width:min(380px,calc(100vw - 28px)); padding:12px 14px; }
+  #zone h2 { margin:0 0 4px; font-size:16px; font-weight:650; letter-spacing:.01em; }
+  #zone p { margin:0; color:#cfe0ec; font-size:13px; }
+  #zone .meta { margin-top:8px; display:flex; justify-content:space-between; gap:10px; color:var(--mute); font-size:12px; font-variant-numeric:tabular-nums; }
+  #ctrl { top:14px; right:14px; width:262px; padding:10px 12px; max-height:calc(100vh - 90px); overflow:auto; }
+  #ctrl h3 { margin:0 0 6px; font-size:11px; font-weight:650; letter-spacing:.09em; text-transform:uppercase; color:var(--mute); }
+  .row { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:3px 0; font-size:13px; }
+  .row span { white-space:nowrap; }
+  .row button { min-width:104px; padding:4px 8px; border-radius:6px; border:1px solid var(--line); background:rgba(127,212,255,.08); font-size:12.5px; font-variant-numeric:tabular-nums; }
+  .row select { min-width:104px; padding:4px 6px; border-radius:6px; border:1px solid var(--line); background:#0f1a24; color:var(--ink); font:inherit; font-size:12.5px; cursor:pointer; }
+  .row select:hover { background:#16283a; }
+  .row button:hover, #stations button:hover { background:rgba(127,212,255,.2); }
+  .wide { width:100%; margin-top:6px; padding:6px 8px; border-radius:6px; border:1px solid rgba(255,180,84,.5); background:rgba(255,180,84,.12); font-size:13px; }
+  .wide:hover { background:rgba(255,180,84,.25); }
+  .legend { margin-top:10px; }
+  .bar { height:8px; border-radius:4px; background:linear-gradient(90deg,#9a66ff,#5b8cff,#4fe0ff,#62ff8a,#f5f04a,#ffa040,#ff5a4a); }
+  .legend div:last-child { display:flex; justify-content:space-between; margin-top:3px; font-size:11px; color:var(--mute); }
+  .plot { position:relative; width:236px; height:124px; margin-top:4px; }
+  .plot canvas { position:absolute; inset:0; width:236px; height:124px; }
+  .cap { margin:4px 0 0; font-size:11.5px; color:var(--mute); }
+  #dock { left:14px; bottom:14px; right:14px; display:flex; align-items:flex-end; justify-content:space-between; gap:12px; pointer-events:none; }
+  #stations { display:flex; flex-wrap:wrap; gap:6px; pointer-events:auto; }
+  #stations button { padding:5px 10px 5px 6px; border-radius:7px; border:1px solid var(--line); background:var(--panel); font-size:12.5px; }
+  #keys { padding:7px 11px; font-size:12px; color:var(--mute); text-align:right; pointer-events:auto; }
+  #keys b { color:var(--ink); font-weight:600; }
+  #toast { left:50%; bottom:74px; transform:translateX(-50%); padding:8px 14px; opacity:0; transition:opacity .25s; pointer-events:none; max-width:min(600px,90vw); text-align:center; }
+  #toast.on { opacity:1; }
+  #hud.min #zone p, #hud.min #ctrl, #hud.min #keys { display:none; }
+  #intro { position:fixed; inset:0; z-index:5; display:grid; place-items:center; padding:20px; background:radial-gradient(ellipse at 50% 40%,rgba(10,15,21,.72),rgba(10,15,21,.94)); transition:opacity .4s; overflow:auto; }
+  #intro.gone { opacity:0; pointer-events:none; }
+  #intro .card { width:min(640px,100%); padding:26px 28px; }
+  #intro .eyebrow { color:var(--acc); font-size:12px; letter-spacing:.14em; text-transform:uppercase; font-weight:650; }
+  #intro h1 { margin:6px 0 10px; font-size:clamp(26px,5vw,38px); line-height:1.1; font-weight:700; letter-spacing:-.01em; text-wrap:balance; }
+  #intro p { margin:0 0 14px; color:#cfe0ec; font-size:15px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:6px 18px; margin:14px 0 18px; font-size:13px; color:#cfe0ec; }
+  #go { padding:11px 22px; border-radius:8px; border:0; background:var(--acc); color:#06202c; font-weight:700; font-size:15px; }
+  #go:hover { background:#a6e3ff; }
+  .fine { margin-top:14px !important; font-size:12px !important; color:var(--mute) !important; }
+  #err { display:none; position:fixed; inset:0; z-index:9; place-items:center; padding:20px; text-align:center; color:var(--mute); }
+  @media (max-width:760px) { #ctrl { top:auto; bottom:64px; right:14px; width:236px; max-height:45vh; } #keys { display:none; } #zone p { display:none; } .grid { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="err">This page needs WebGL, which this browser does not provide.</div>
+
+<div id="intro">
+  <div class="card panel">
+    <div class="eyebrow">European Spallation Source</div>
+    <h1>Walk through NMX, a neutron protein crystallography instrument</h1>
+    <p>Follow neutrons 157 metres from the moderator, through a curved guide and two choppers, into a protein crystal and onto three detectors, where a time-of-flight Laue pattern builds up one neutron at a time.</p>
+    <div class="grid">
+      <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk</div>
+      <div><kbd>Mouse</kbd> look around</div>
+      <div><kbd>Shift</kbd> move faster</div>
+      <div><kbd>E</kbd><kbd>Q</kbd> float up / down, <kbd>F</kbd> land</div>
+      <div><kbd>1</kbd>–<kbd>8</kbd> jump to a station</div>
+      <div><kbd>B</kbd> ride the beam</div>
+    </div>
+    <button id="go">Step inside</button>
+    <p class="fine">An illustrative model. Beamline positions, guide geometry, chopper phasing, sample size and the 11 detector configurations come from the McStas model of NMX; buildings and shielding are approximate. Neutrons move about 100 times slower than in life, and slower still near the sample. They are drawn far larger than life. The crystal is a rubredoxin-sized cell with made-up intensities. On a phone, drag the left half to walk and the right half to look. After the <a href="https://olihammond.github.io/loki/">LoKI walk-through</a>.</p>
+  </div>
+</div>
+
+<div id="hud" class="hidden">
+  <div id="zone" class="panel">
+    <h2 id="zname">NMX</h2>
+    <p id="ztext"></p>
+    <div class="meta"><span id="pos"></span><span>Neutrons detected: <b id="count">0</b></span></div>
+  </div>
+
+  <div id="ctrl" class="panel">
+    <h3>Instrument settings</h3>
+    <div class="row"><span><kbd>M</kbd>Band</span><button data-act="band" id="b-band"></button></div>
+    <div class="row"><span><kbd>C</kbd>Choppers</span><button data-act="chop" id="b-chop"></button></div>
+    <div class="row"><span><kbd>G</kbd>Detectors</span><select id="b-det" aria-label="Detector configuration"></select></div>
+    <div class="row"><span><kbd>T</kbd>Crystal</span><button data-act="rot" id="b-rot"></button></div>
+    <h3 style="margin-top:10px">View</h3>
+    <div class="row"><span><kbd>X</kbd>Cut-away</span><button data-act="cut" id="b-cut"></button></div>
+    <div class="row"><span><kbd>L</kbd>Labels</span><button data-act="labels" id="b-labels"></button></div>
+    <div class="row"><span><kbd>=</kbd>Time</span><button data-act="speed" id="b-speed"></button></div>
+    <div class="row"><span><kbd>P</kbd>Pause</span><button data-act="pause" id="b-pause"></button></div>
+    <button class="wide" data-act="ride"><kbd>B</kbd>Ride the beam</button>
+    <h3 style="margin-top:12px">Arrivals at the sample</h3>
+    <div class="plot"><canvas id="plotbg" width="472" height="248"></canvas><canvas id="plot" width="472" height="248"></canvas></div>
+    <p class="cap">Wavelength against time since the last pulse. One clean stripe: each moment in the frame carries one wavelength. Park the choppers to see frames overlap.</p>
+    <div class="legend">
+      <div class="bar"></div>
+      <div><span>1 Å · fast</span><span>3 Å</span><span>slow · 5 Å</span></div>
+    </div>
+  </div>
+
+  <div id="toast" class="panel"></div>
+
+  <div id="dock">
+    <div id="stations"></div>
+    <div id="keys" class="panel"><b>WASD</b> walk · <b>Shift</b> fast · <b>E/Q</b> up/down · <b>F</b> land · <b>H</b> hide panels<br><span id="hint">Click the scene to look around · or drag</span></div>
+  </div>
+</div>
+
+<script type="module">
+import * as THREE from './three.module.min.js';
+
+const $ = id => document.getElementById(id);
+const DEG = Math.PI / 180, TAU = Math.PI * 2;
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+
+// ======================================================================
+//  Instrument numbers. Unless marked "illustrative", these come from the
+//  McStas model (Make_NMX: Make_NMX.py, NMX_guide.py, NMX_choppers.py,
+//  NMX_detector.py, detector_configurations.json).
+// ======================================================================
+const HB = 1.4;                 // beam height above the floor [m] (illustrative)
+const VLAM = 3956.03;           // neutron speed [m/s] = 3956.03 / wavelength [Å]
+const NU = 14, TF = 1 / NU;     // ESS repetition rate [Hz] and frame length [s]
+const PULSE = 2.86e-3;          // ESS pulse length [s]
+const GW = 0.045;               // guide width and height [m]
+const DET = 0.512;              // detector panel width and height [m]
+
+// Distances along the beam from the moderator [m], following the AT chain in the model
+const POS = {
+  monoIn: 2.0, monoWindow: 5.372, curveIn: 6.0, curveOut: 24.5, str1Out: 28.0,
+  shutter: 28.3, ch1: 28.4, g5In: 28.5, ch2A: 50.975, ch2B: 51.0, g7In: 51.05,
+  ellIn: 143.863, ellOut: 153.863, slit1: 154.363, scr1: 154.513, scr2: 155.063,
+  scr3: 155.913, slit2: 156.013, pinhole: 156.703, sample: 156.713,
+};
+const MONOLITH_R = 5.5;         // illustrative
+const BUNKER = [24.5, 28.0];    // illustrative: bunker wall, inner and outer face
+const CAVE = [149.5, 163.5];    // illustrative: experimental cave
+
+// Beam axis. PortOrig is turned -1° about y; the curved guide is 37 straight
+// 0.5 m pieces, each turned a further 0.035259294°.
+const PSI0 = -1 * DEG, ALPHA = 0.035259294 * DEG, NSEG = 37, LSEG = 0.5;
+const NODES = [];
+{
+  let x = 0.036, z = 0;
+  const push = (s, psi) => NODES.push({ s, x, z, psi, c: Math.cos(psi), sn: Math.sin(psi) });
+  push(0, PSI0);
+  x += POS.curveIn * Math.sin(PSI0); z += POS.curveIn * Math.cos(PSI0);
+  for (let i = 1; i <= NSEG; i++) {
+    const psi = PSI0 + i * ALPHA;
+    push(POS.curveIn + (i - 1) * LSEG, psi);
+    x += LSEG * Math.sin(psi); z += LSEG * Math.cos(psi);
+  }
+  push(POS.curveOut, PSI0 + NSEG * ALPHA);
+}
+function nodeAt(s) {
+  if (s < POS.curveIn) return NODES[0];
+  if (s >= POS.curveOut) return NODES[NODES.length - 1];
+  return NODES[1 + Math.floor((s - POS.curveIn) / LSEG)];
+}
+// Point on the beam axis at path length s, shifted sideways (lat, +x is beam-left) and up
+function axisInto(s, lat, up, out, o) {
+  const n = nodeAt(s), d = s - n.s;
+  out[o] = n.x + d * n.sn + lat * n.c;
+  out[o + 1] = HB + up;
+  out[o + 2] = n.z + d * n.c - lat * n.sn;
+}
+const _ap = [0, 0, 0];
+function AP(s, lat = 0, up = 0) { axisInto(s, lat, up, _ap, 0); return new THREE.Vector3(_ap[0], _ap[1], _ap[2]); }
+
+// Curvature facts for the text
+const R_CURVE = LSEG / ALPHA;                              // ≈ 812 m
+const LOS = 2 * Math.sqrt(2 * R_CURVE * GW);               // line-of-sight length ≈ 17 m < 18.5 m
+const BEND = NSEG * ALPHA / DEG;                           // ≈ 1.30°
+
+// Elliptic guide: 10 m, 45 mm at the entrance, foci 1000 m before and 9 m after it
+const ELL = (() => {
+  const L = 10, f1 = -1000, f2 = L + 9, c = (f1 + f2) / 2, e = (f2 - f1) / 2, y0 = GW / 2, u0 = 0 - c;
+  const half = (b, z) => { const u = z - c; return b * Math.sqrt(Math.max(0, 1 - u * u / (b * b + e * e))); };
+  let lo = 1e-4, hi = 5;
+  for (let i = 0; i < 80; i++) { const m = (lo + hi) / 2; if (half(m, 0) < y0) lo = m; else hi = m; }
+  const b = (lo + hi) / 2;
+  return { half: z => half(b, z), exitW: 2 * half(b, L) };
+})();
+function halfAt(s) {   // half-size of the beam we draw at path length s
+  if (s < POS.ellIn) return 0.021;
+  if (s < POS.ellOut) return ELL.half(s - POS.ellIn) * 0.93;
+  const f = clamp((s - POS.ellOut) / (POS.sample - POS.ellOut), 0, 1);
+  return ELL.exitW / 2 * 0.93 * (1 - f) + 0.0022 * f;
+}
+
+// Choppers, phased with the model's own calcDisk1Delay / calcDisk2Delay
+const BANDS = [[1.8, 3.55], [1.2, 2.95], [2.5, 4.25], [3.0, 4.75]];
+let bandIdx = 0;
+const CH = [
+  { name: 'Chopper 1', s: POS.ch1, theta: 77.7 * DEG, delay: 0 },
+  { name: 'Chopper 2A', s: POS.ch2A, theta: 140 * DEG, delay: 0 },
+  { name: 'Chopper 2B', s: POS.ch2B, theta: 140 * DEG, delay: 0 },
+];
+function phaseChoppers() {
+  const [Lmin, Lmax] = BANDS[bandIdx];
+  const disk1 = (pos, open, minL, f) => minL * pos / 3.95603 + (open / 2) * 1000 / (f * 360) + 2.86 / 2;
+  const disk2 = (pos, open, maxL, f) => maxL * pos / 3.95603 - (open / 2) * 1000 / (f * 360) + 2.86 / 2;
+  CH[0].delay = disk1(28.4, 77.76, Lmin, 14) / 1000;
+  CH[1].delay = disk1(51 - 0.025, 140, Lmin, 14) / 1000;
+  CH[2].delay = disk2(51 + 0.025, 140, Lmax, 14) / 1000;
+}
+function chAngle(c, t) { let a = TAU * NU * (t - c.delay); return a - TAU * Math.round(a / TAU); }
+function chOpen(c, t) { return Math.abs(chAngle(c, t)) < c.theta / 2; }
+function chWindow(c) { const h = c.theta / TAU / NU / 2; return [(c.delay - h) * 1000, (c.delay + h) * 1000]; }
+phaseChoppers();
+
+// Detector configurations (detector_configurations.json): panel centre x, y, z [m] and McStas rotations [deg], relative to the sample
+const CONFIGS = {
+  1: [[0, 0, 0.27, 0, 0, 0], [0.236, 0.16, 0.086, 180, 70, 0], [-0.386, 0.123, -0.113, -138.207, -63.979, -141.226]],
+  2: [[0, 0.16, 0.331, 0, 0, 0], [0.331, 0.16, 0, 180, 90, 0], [-0.501, 0.16, 0, 0, -90, 0]],
+  3: [[0, 0, 0.336, 0, 0, 135], [0.238, 0.238, 0, -90, 45, -90], [-0.238, 0.238, 0, -90, -45, 90]],
+  4: [[0, 0, 0.581, 0, 0, 0], [0.47, 0, 0.242, 0, 58, 180], [-0.47, 0, 0.242, 0, -58, 0]],
+  5: [[0, 0, 0.451, 0, 0, 0], [0, 0.465, 0.188, -68, 0, 0], [0, 0.319, -0.319, -135, 0, 0]],
+  6: [[0.117, 0, 0.436, 0, 15, 180], [-0.424, 0, 0.32, 0, -53, 0], [-0.417, 0, -0.24, 180, -60, 180]],
+  7: [[0, 0, 1.001, 0, 0, 0], [0.907, 0, 0.799, 0, 65, 0], [-0.708, 0, -0.708, 180, -45, 180]],
+  8: [[-0.53, 0, 0.849, 0, -32, 0], [0.53, 0, 0.849, 0, 32, 0], [-0.994, 0, -0.122, 180, -83, 180]],
+  9: [[0, 0, 1.001, 0, 0, 0], [0.708, 0, -0.708, -180, 45, 180], [-0.907, 0, 0.423, 0, -65, 0]],
+  10: [[0, 0, 1.001, 0, 0, 0], [0, 0.602, 0.799, -37, 0, 0], [0, 0.967, 0.259, -75, 0, 0]],
+  11: [[0, 0.941, 0.342, -70, 0, 0], [0, 0.952, -0.309, -108, 0, 0], [0, 0.574, -0.82, -145, 0, 0]],
+};
+let configNo = 2;
+// McStas rot_set_rotation: rows of the matrix are the component's x, y, z axes in the parent frame
+function mcAxes(rx, ry, rz) {
+  const [cx, sx, cy, sy, cz, sz] = [Math.cos(rx * DEG), Math.sin(rx * DEG), Math.cos(ry * DEG), Math.sin(ry * DEG), Math.cos(rz * DEG), Math.sin(rz * DEG)];
+  return [
+    new THREE.Vector3(cy * cz, sx * sy * cz + cx * sz, sx * sz - cx * sy * cz),
+    new THREE.Vector3(-cy * sz, cx * cz - sx * sy * sz, sx * cz + cx * sy * sz),
+    new THREE.Vector3(sy, -sx * cy, cx * cy),
+  ];
+}
+
+// ======================================================================
+//  Scene
+// ======================================================================
+const canvas = $('c');
+let renderer;
+try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true }); }
+catch (e) { $('err').style.display = 'grid'; $('intro').style.display = 'none'; throw e; }
+renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0a0f15);
+scene.fog = new THREE.Fog(0x0a0f15, 40, 170);
+const camera = new THREE.PerspectiveCamera(70, 1, 0.02, 400);
+camera.rotation.order = 'YXZ';
+scene.add(new THREE.HemisphereLight(0xcfe8ff, 0x1a1d22, 1.5));
+const sun = new THREE.DirectionalLight(0xffffff, 2); sun.position.set(14, 22, 6); scene.add(sun);
+const fill = new THREE.DirectionalLight(0x9fc4ff, 0.7); fill.position.set(-10, 8, 140); scene.add(fill);
+
+const M = {
+  floor: new THREE.MeshStandardMaterial({ color: 0x2b3036, roughness: 0.95 }),
+  caveFloor: new THREE.MeshStandardMaterial({ color: 0x353b42, roughness: 0.9 }),
+  concrete: new THREE.MeshStandardMaterial({ color: 0x8e9a9b, roughness: 0.95 }),
+  concreteDark: new THREE.MeshStandardMaterial({ color: 0x6d737a, roughness: 0.95 }),
+  steel: new THREE.MeshStandardMaterial({ color: 0xc9cdd6, roughness: 0.38, metalness: 0.75, side: THREE.DoubleSide }),
+  alu: new THREE.MeshStandardMaterial({ color: 0xd6dbde, roughness: 0.45, metalness: 0.6 }),
+  dark: new THREE.MeshStandardMaterial({ color: 0x1b1d21, roughness: 0.8 }),
+  disc: new THREE.MeshStandardMaterial({ color: 0x2f3a44, roughness: 0.6, metalness: 0.3, side: THREE.DoubleSide }),
+  yellow: new THREE.MeshStandardMaterial({ color: 0xe2cc1c, roughness: 0.6 }),
+  teal: new THREE.MeshStandardMaterial({ color: 0x1f9a96, roughness: 0.6 }),
+  robot: new THREE.MeshStandardMaterial({ color: 0xe6e9ec, roughness: 0.5, metalness: 0.2 }),
+  joint: new THREE.MeshStandardMaterial({ color: 0x2a2f36, roughness: 0.6 }),
+  red: new THREE.MeshStandardMaterial({ color: 0xc8343a, roughness: 0.6, emissive: 0x401010 }),
+  guide: new THREE.MeshStandardMaterial({ color: 0x66e0ff, transparent: true, opacity: 0.32, roughness: 0.1, depthWrite: false, emissive: 0x0a3a48 }),
+  housing: new THREE.MeshStandardMaterial({ color: 0xbfd0e0, transparent: true, opacity: 0.14, roughness: 0.2, metalness: 0.4, depthWrite: false }),
+  monolith: new THREE.MeshStandardMaterial({ color: 0x7c8a8d, roughness: 0.8, transparent: true, opacity: 0.2, depthWrite: false }),
+  vessel: new THREE.MeshStandardMaterial({ color: 0xbfd0e0, transparent: true, opacity: 0.16, roughness: 0.2, metalness: 0.4, depthWrite: false }),
+  glow: new THREE.MeshBasicMaterial({ color: 0x7fd4ff }),
+  win: new THREE.MeshBasicMaterial({ color: 0xfff0a8 }),
+  lif: new THREE.MeshStandardMaterial({ color: 0xf2f2ee, roughness: 0.7 }),
+};
+
+const world = new THREE.Group(); scene.add(world);
+const cut = new THREE.Group(); world.add(cut);          // hidden by the cut-away view
+const labels = new THREE.Group(); scene.add(labels);
+
+function box(w, h, d, mat, x, y, z, parent = world) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); parent.add(m); return m;
+}
+function cyl(r, h, mat, x, y, z, parent = world, seg = 32) {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, seg), mat); m.position.set(x, y, z); parent.add(m); return m;
+}
+// Box aligned with the beam: path length s0..s1, sideways lat0..lat1, height y0..y1 above the floor
+function boxAlong(s0, s1, lat0, lat1, y0, y1, mat, parent = world) {
+  const sm = (s0 + s1) / 2, n = nodeAt(sm), p = AP(sm, (lat0 + lat1) / 2, 0);
+  const m = new THREE.Mesh(new THREE.BoxGeometry(lat1 - lat0, y1 - y0, s1 - s0), mat);
+  m.position.set(p.x, (y0 + y1) / 2, p.z); m.rotation.y = n.psi; parent.add(m); return m;
+}
+const _up = new THREE.Vector3(0, 1, 0);
+function rod(a, b, r, mat, parent) {
+  const d = b.clone().sub(a), L = d.length();
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, L, 16), mat);
+  m.position.copy(a).addScaledVector(d, 0.5); m.quaternion.setFromUnitVectors(_up, d.normalize()); parent.add(m); return m;
+}
+function label(title, sub, pos, size = 1, parent = labels) {
+  const cv = document.createElement('canvas'); cv.width = 640; cv.height = 160;
+  const g = cv.getContext('2d');
+  g.fillStyle = 'rgba(8,14,20,0.78)'; g.beginPath(); g.roundRect(4, 4, 632, 152, 22); g.fill();
+  g.strokeStyle = 'rgba(127,212,255,0.55)'; g.lineWidth = 3; g.stroke();
+  g.fillStyle = '#eaf6ff'; g.font = '600 52px system-ui, sans-serif'; g.textAlign = 'center';
+  g.fillText(title, 320, sub ? 70 : 98);
+  if (sub) { g.fillStyle = '#8fd0ee'; g.font = '400 34px system-ui, sans-serif'; g.fillText(sub, 320, 122); }
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+  sp.scale.set(2.4 * size, 0.6 * size, 1); sp.position.copy(pos); parent.add(sp); return sp;
+}
+function floorText(text, pos, psi) {
+  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 96;
+  const g = cv.getContext('2d'); g.fillStyle = '#6fb6d6'; g.font = '600 60px system-ui, sans-serif'; g.textAlign = 'center'; g.fillText(text, 128, 68);
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.6), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
+  m.rotation.order = 'YXZ'; m.rotation.set(-Math.PI / 2, psi, Math.PI / 2);
+  m.position.set(pos.x, 0.02, pos.z); world.add(m);
+}
+
+// ---------- floor ----------
+{
+  const zc = 75;
+  const f = new THREE.Mesh(new THREE.PlaneGeometry(80, 210), M.floor); f.rotation.x = -Math.PI / 2; f.position.set(0, 0, zc); world.add(f);
+  const grid = new THREE.GridHelper(210, 105, 0x3b4650, 0x333a42); grid.position.set(0, 0.005, zc); world.add(grid);
+  const tape = new THREE.MeshBasicMaterial({ color: 0x4f93b3 });
+  for (let s = 0; s <= 160; s += 10) {
+    const p = AP(s, 1.6, -HB); box(0.6, 0.01, 0.05, tape, p.x, 0.012, p.z).rotation.y = nodeAt(s).psi;
+    floorText(s + ' m', AP(s, 2.5, -HB), nodeAt(s).psi);
+  }
+}
+
+// ---------- target, moderator, monolith ----------
+let wheel;
+{
+  cyl(MONOLITH_R, 7.5, M.monolith, 0, 3.75, 0, world, 64);
+  wheel = cyl(1.25, 0.12, M.steel, 0, HB - 0.32, -1.15);
+  for (let i = 0; i < 12; i++) { const sp = box(0.05, 0.14, 1.2, M.dark, 0, 0, 0, wheel); sp.position.set(Math.sin(i * Math.PI / 6) * 0.6, 0, Math.cos(i * Math.PI / 6) * 0.6); sp.rotation.y = i * Math.PI / 6; }
+  cyl(0.22, 3.2, M.steel, 0, HB + 1.3, -1.15);
+  const mod = new THREE.Group(); mod.position.set(0, HB, 0); world.add(mod);
+  for (const a of [-0.5, 0.5]) { const w = box(0.22, 0.06, 0.08, M.glow, 0, 0, 0, mod); w.rotation.y = a; }
+  const pl = new THREE.PointLight(0x7fd4ff, 6, 6); pl.position.set(0, HB, 0); world.add(pl);
+  const pb = cyl(0.1, 10, M.red, -6.3, HB - 0.32, -1.15); pb.rotation.z = Math.PI / 2;
+  label('Target monolith', 'tungsten wheel, moderators, shielding', new THREE.Vector3(0, 8.4, 0), 1.4);
+  label('Cold moderator', 'neutrons start here · 0 m', new THREE.Vector3(0, HB + 1.0, 0.2), 0.9);
+  label('Proton beam', '2 MW in the model', new THREE.Vector3(-7, HB + 0.4, -1.15), 0.9);
+}
+
+// ---------- guide ----------
+{
+  const piece = (s0, s1, w, h) => {
+    boxAlong(s0, s1, -w / 2, w / 2, HB - h / 2, HB + h / 2, M.guide);
+    if (s0 > POS.monoWindow) boxAlong(s0, s1, -0.12, 0.12, HB - 0.12, HB + 0.12, M.housing);
+  };
+  for (let i = 0; i < 4; i++) piece(POS.monoIn + i, POS.monoIn + i + 1, GW, 0.035 + 0.0025 * (2 * i + 1));
+  for (let i = 0; i < NSEG; i++) piece(POS.curveIn + i * LSEG + 0.002, POS.curveIn + (i + 1) * LSEG - 0.002, GW, GW);
+  piece(POS.curveOut, POS.str1Out, GW, GW);
+  piece(POS.g5In, POS.ch2A - 0.1, GW, GW);
+  piece(POS.g7In + 0.05, POS.ellIn, GW, GW);
+  for (let i = 0; i < 10; i++) { const w = 2 * ELL.half(i + 0.5); piece(POS.ellIn + i, POS.ellIn + i + 1, w, w); }
+  // stands
+  for (let s = 7.5; s < 153; s += 4) {
+    if (Math.abs(s - POS.ch1) < 1 || Math.abs(s - POS.ch2B) < 1 || (s > BUNKER[0] - 0.5 && s < BUNKER[1] + 0.5)) continue;
+    boxAlong(s - 0.06, s + 0.06, -0.06, 0.06, 0, HB - 0.12, M.teal);
+  }
+  label('Curved guide', `${NSEG} pieces × 0.5 m · bends ${BEND.toFixed(1)}°`, AP(15, 0, 0.9), 1.1);
+  label('Straight guide', '92.8 m · 45 × 45 mm', AP(97, 0, 1.9), 1.4);
+  label('Elliptic focusing guide', `10 m · 45 → ${(ELL.exitW * 1000).toFixed(0)} mm`, AP(151.3, 0, 0.8), 0.9);
+}
+
+// ---------- bunker wall (illustrative) ----------
+{
+  const [a, b] = BUNKER, g = 0.35;
+  boxAlong(a, b, -10, -g, 0, 5, M.concrete);
+  boxAlong(a, b, g, 10, 0, 5, M.concrete, cut);
+  boxAlong(a, b, -g, g, HB + g, 5, M.concrete, cut);
+  boxAlong(a, b, -g, g, 0, HB - g, M.concrete);
+  label('Bunker wall', 'shielding around the beamlines', AP((a + b) / 2, -3, 4.1), 1.2);
+  // secondary shutter
+  boxAlong(POS.shutter - 0.08, POS.shutter + 0.08, -0.2, 0.2, HB + 0.06, HB + 0.5, M.red);
+}
+
+// ---------- shielded guide housing ----------
+{
+  const runs = [[POS.ch1 + 0.45, POS.ch2A - 0.55], [POS.ch2B + 0.55, CAVE[0]]];
+  for (const [a, b] of runs) {
+    boxAlong(a, b, -1.05, -0.45, 0, HB + 0.7, M.concreteDark);
+    boxAlong(a, b, 0.45, 1.05, 0, HB + 0.7, M.concreteDark, cut);
+    boxAlong(a, b, -1.05, 1.05, HB + 0.7, HB + 1.2, M.concrete, cut);
+  }
+  label('Guide shielding', 'concrete around the guide', AP(70, -1.2, 1.9), 1.1);
+}
+
+// ---------- choppers ----------
+const discs = [];
+{
+  const discGroup = (c) => {
+    const g = new THREE.Group(); g.position.copy(AP(c.s, 0, -0.325)); g.rotation.y = nodeAt(c.s).psi; world.add(g);
+    const spin = new THREE.Group(); g.add(spin);
+    const d = new THREE.Mesh(new THREE.CircleGeometry(0.35, 96, Math.PI / 2 + c.theta / 2, TAU - c.theta), M.disc); spin.add(d);
+    const rim = new THREE.Mesh(new THREE.RingGeometry(0.338, 0.35, 96, 1, Math.PI / 2 + c.theta / 2, TAU - c.theta), new THREE.MeshBasicMaterial({ color: 0xffb454, side: THREE.DoubleSide })); spin.add(rim);
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.06, 24), M.alu); hub.rotation.x = Math.PI / 2; g.add(hub);
+    discs.push({ c, spin });
+  };
+  for (const c of CH) discGroup(c);
+  const housing = (s, len) => {
+    boxAlong(s - len / 2, s + len / 2, -0.5, 0.5, HB - 0.75, HB + 0.12, M.vessel);
+    boxAlong(s - len / 2, s + len / 2, -0.35, 0.35, 0, HB - 0.75, M.teal);
+    const psi = nodeAt(s).psi, motor = cyl(0.09, 0.22, M.dark, 0, 0, 0);
+    motor.position.copy(AP(s, 0, -0.325)).addScaledVector(new THREE.Vector3(Math.sin(psi), 0, Math.cos(psi)), -len / 2 - 0.11);
+    motor.rotation.order = 'YXZ'; motor.rotation.set(Math.PI / 2, psi, 0);
+  };
+  housing(POS.ch1, 0.22); housing((POS.ch2A + POS.ch2B) / 2, 0.26);
+  label('Chopper 1', '28.4 m · 14 Hz · one 77.7° opening', AP(POS.ch1, 0, 1.0), 0.8);
+  label('Chopper 2', '51 m · two discs · 140° openings', AP(POS.ch2B, 0, 1.0), 0.8);
+}
+
+// ---------- slits and scrapers ----------
+{
+  const jaws = (s, gap, size, t, mat) => {
+    const o = gap / 2 + size / 2;
+    boxAlong(s - t / 2, s + t / 2, -o - size / 2, -o + size / 2, HB - size, HB + size, mat);
+    boxAlong(s - t / 2, s + t / 2, o - size / 2, o + size / 2, HB - size, HB + size, mat);
+    boxAlong(s - t / 2, s + t / 2, -gap / 2, gap / 2, HB + gap / 2, HB + gap / 2 + size, mat);
+    boxAlong(s - t / 2, s + t / 2, -gap / 2, gap / 2, HB - gap / 2 - size, HB - gap / 2, mat);
+  };
+  jaws(POS.slit1, 0.05, 0.08, 0.03, M.alu);
+  jaws(POS.slit2, 0.05, 0.08, 0.03, M.alu);
+  for (const s of [POS.scr1, POS.scr2, POS.scr3]) jaws(s, 0.03, 0.04, 0.01, M.yellow);
+  for (const s of [POS.slit1, POS.slit2]) boxAlong(s - 0.05, s + 0.05, -0.05, 0.05, 0, HB - 0.13, M.teal);
+  label('Slits & scrapers', 'two slits, three 30 mm scrapers', AP(155.0, 0, 0.75), 0.55);
+}
+
+// ---------- experimental cave and hutch (illustrative) ----------
+{
+  const [a, b] = CAVE, w = 5.5, t = 0.8, h = 4.5;
+  boxAlong(a, b, -w, w, 0.003, 0.01, M.caveFloor);
+  boxAlong(a, b, -w - t, -w, 0, h, M.concrete);
+  boxAlong(a, b, w, w + t, 0, h, M.concrete, cut);
+  boxAlong(a, b, -w - t, w + t, h, h + t, M.concrete, cut);
+  boxAlong(b - t, b, -w, w, 0, h, M.concrete);
+  boxAlong(a - t, a, -w, -1.05, 0, h, M.concrete);
+  boxAlong(a - t, a, 1.05, w, 0, h, M.concrete, cut);
+  boxAlong(a - t, a, -1.05, 1.05, HB + 0.7, h, M.concrete);
+  boxAlong(a - t, a, -1.05, 1.05, 0, HB - 0.45, M.concrete);
+  boxAlong(152, 160, 8, 12, 0, 3, new THREE.MeshStandardMaterial({ color: 0xd9dee2, roughness: 0.8 }));
+  boxAlong(153, 159, 7.98, 8.0, 1.1, 2.1, M.win);
+  label('NMX experimental cave', 'sample and detectors', AP(158, -3.5, 3.5), 1.3);
+  label('Control hutch', 'where users run the experiment', AP(156, 10, 2.4), 1.1);
+}
+
+// ======================================================================
+//  Sample area, in the sample frame (z along the beam, as in McStas)
+// ======================================================================
+const SN = nodeAt(POS.sample), SPSI = SN.psi, SC = Math.cos(SPSI), SS = Math.sin(SPSI);
+const SPOS = AP(POS.sample);
+const sampleG = new THREE.Group(); sampleG.position.copy(SPOS); sampleG.rotation.y = SPSI; world.add(sampleG);
+const sampleLabels = new THREE.Group(); sampleG.add(sampleLabels);
+function sampleToWorld(lx, ly, lz, out, o) {
+  out[o] = SPOS.x + SC * lx + SS * lz; out[o + 1] = SPOS.y + ly; out[o + 2] = SPOS.z - SS * lx + SC * lz;
+}
+{
+  // collimator nozzle up to the pinhole 1 cm before the sample
+  const noz = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.68, 32, 1, true), M.steel); noz.rotation.x = Math.PI / 2; noz.position.set(0, 0, -0.69 + 0.34); sampleG.add(noz);
+  const ph = new THREE.Mesh(new THREE.RingGeometry(0.012, 0.03, 32), M.steel); ph.position.set(0, 0, -0.01); sampleG.add(ph);
+  // crystal, pin and goniometer (illustrative mount)
+  const xtal = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.005, 0.005), new THREE.MeshStandardMaterial({ color: 0x9ff0ff, emissive: 0x2a8fb0, roughness: 0.2 }));
+  xtal.rotation.set(0.4, 0.7, 0.2); sampleG.add(xtal);
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTexture(), color: 0x7fd4ff, transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending }));
+  halo.scale.set(0.04, 0.04, 1); sampleG.add(halo);
+  cyl(0.0012, 0.03, M.alu, 0, -0.018, 0, sampleG, 12);
+  cyl(0.012, 0.03, M.steel, 0, -0.048, 0, sampleG);
+  cyl(0.035, HB - 0.063, M.dark, 0, -0.063 - (HB - 0.063) / 2, 0, sampleG);
+  cyl(0.3, 0.08, M.dark, 0, -HB + 0.04, 0, sampleG);
+  // 6LiF beamstop 3 cm downstream, 5 mm radius, 1 cm long, with an Al cap
+  const bs = cyl(0.006, 0.0098, M.lif, 0, 0, 0.035, sampleG, 24); bs.rotation.x = Math.PI / 2;
+  rod(new THREE.Vector3(0, -0.006, 0.035), new THREE.Vector3(0, -0.006, 0.12), 0.0015, M.alu, sampleG);
+  rod(new THREE.Vector3(0, -0.006, 0.12), new THREE.Vector3(0, -HB, 0.12), 0.004, M.alu, sampleG);
+  label('Crystal', '5 mm protein crystal', new THREE.Vector3(0, 0.12, 0), 0.22, sampleLabels);
+  label('Beamstop', '⁶LiF, 3 cm after the sample', new THREE.Vector3(0, -0.07, 0.06), 0.18, sampleLabels);
+}
+function dotTexture() {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+  const g = cv.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.35, 'rgba(255,255,255,0.75)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+
+// ---------- detectors ----------
+const PANEL_PX = 512;
+const panels = [0, 1, 2].map(() => {
+  const cv = document.createElement('canvas'); cv.width = cv.height = PANEL_PX;
+  const ctx = cv.getContext('2d'); const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+  return { cv, ctx, tex, dirty: true, c: new THREE.Vector3(), ex: null, ey: null, ez: null };
+});
+function clearPanels() {
+  for (const p of panels) {
+    p.ctx.globalCompositeOperation = 'source-over';
+    p.ctx.fillStyle = '#0d141b'; p.ctx.fillRect(0, 0, PANEL_PX, PANEL_PX);
+    p.ctx.strokeStyle = 'rgba(127,212,255,0.25)'; p.ctx.lineWidth = 4; p.ctx.strokeRect(2, 2, PANEL_PX - 4, PANEL_PX - 4);
+    p.dirty = true;
+  }
+}
+const detG = new THREE.Group(); sampleG.add(detG);
+function buildDetectors() {
+  for (const ch of [...detG.children]) { detG.remove(ch); ch.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
+  CONFIGS[configNo].forEach(([x, y, z, rx, ry, rz], i) => {
+    const p = panels[i], [ex, ey, ez] = mcAxes(rx, ry, rz);
+    p.c.set(x, y, z); p.ex = ex; p.ey = ey; p.ez = ez;
+    const g = new THREE.Group(); g.matrixAutoUpdate = false;
+    g.matrix.makeBasis(ex, ey, ez).setPosition(p.c); detG.add(g);
+    // Al box around the gas volume (spans -26 mm to +14 mm about the Gd layer), then the readout plane
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(DET + 0.03, DET + 0.03, 0.04), M.alu); frame.position.z = -0.006; g.add(frame);
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(DET, DET), new THREE.MeshBasicMaterial({ map: p.tex, side: THREE.DoubleSide })); face.position.z = -0.0265; g.add(face);
+    const back = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.36, 0.1), M.dark); back.position.z = 0.065; g.add(back);
+    // robot arm (illustrative): base on the floor, outward from the panel
+    let hx = x, hz = z, hr = Math.hypot(hx, hz);
+    if (hr < 0.05) { hx = ez.x; hz = ez.z; hr = Math.hypot(hx, hz) || 1; }
+    const R = Math.max(hr + 0.85, 1.1), base = new THREE.Vector3(hx / hr * R, -HB, hz / hr * R);
+    const shoulder = base.clone().add(new THREE.Vector3(0, 0.75, 0));
+    const wrist = p.c.clone().addScaledVector(ez, 0.13);
+    const elbow = shoulder.clone().lerp(wrist, 0.5).add(new THREE.Vector3(hx / hr * 0.25, 0.4, hz / hr * 0.25));
+    const arm = new THREE.Group(); detG.add(arm);
+    cyl(0.22, 0.25, M.joint, base.x, base.y + 0.125, base.z, arm);
+    rod(base.clone().add(new THREE.Vector3(0, 0.2, 0)), shoulder, 0.09, M.robot, arm);
+    rod(shoulder, elbow, 0.075, M.robot, arm); rod(elbow, wrist, 0.06, M.robot, arm);
+    for (const j of [shoulder, elbow, wrist]) { const s = new THREE.Mesh(new THREE.SphereGeometry(0.085, 16, 12), M.joint); s.position.copy(j); arm.add(s); }
+    const lab = label(`Detector ${i + 1}`, 'Gd-GEM · 1280 × 1280 pixels', p.c.clone().add(new THREE.Vector3(0, 0.36, 0)), 0.25, detG);
+    lab.userData.isLabel = true; lab.visible = labels.visible;
+  });
+  clearPanels();
+}
+
+// ======================================================================
+//  Crystal and Laue reflections
+// ======================================================================
+const CELL = [34.3, 35.3, 44.1], DMIN = 2.0, BFAC = 15;   // rubredoxin-sized P2₁2₁2₁ cell (illustrative intensities)
+const HKL = [];
+{
+  const [a, b, c] = CELL;
+  for (let h = -Math.floor(a / DMIN); h <= a / DMIN; h++)
+    for (let k = -Math.floor(b / DMIN); k <= b / DMIN; k++)
+      for (let l = -Math.floor(c / DMIN); l <= c / DMIN; l++) {
+        if (!h && !k && !l) continue;
+        if ((!k && !l && h % 2) || (!h && !l && k % 2) || (!h && !k && l % 2)) continue;   // 2₁ screw axes
+        const hx = h / a, hy = k / b, hz = l / c, d2 = hx * hx + hy * hy + hz * hz;
+        if (d2 > 1 / (DMIN * DMIN)) continue;
+        HKL.push(hx, hy, hz, -Math.log(1 - Math.random()) * Math.exp(-BFAC * d2 / 2));
+      }
+}
+let phi = 0;                      // like XtalPhiY in the model
+const U0 = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(17 * DEG, 31 * DEG, 8 * DEG));
+let RL, RI, RDX, RDY, RDZ, RP, RT, RU, RV, NR = 0;
+function buildReflections() {
+  const U = new THREE.Matrix4().makeRotationY(phi * DEG).multiply(U0).elements;   // column-major
+  const tmp = [];
+  for (let i = 0; i < HKL.length; i += 4) {
+    const x = HKL[i], y = HKL[i + 1], z = HKL[i + 2];
+    const gx = U[0] * x + U[4] * y + U[8] * z, gy = U[1] * x + U[5] * y + U[9] * z, gz = U[2] * x + U[6] * y + U[10] * z;
+    if (gz >= 0) continue;
+    const d2 = x * x + y * y + z * z, lam = -2 * gz / d2;
+    if (lam < 0.5 || lam > 7.5) continue;
+    const sx = lam * gx, sy = lam * gy, sz = 1 + lam * gz;    // scattered unit vector
+    let best = -1, bt = 1e9, bu = 0, bv = 0;
+    for (let p = 0; p < 3; p++) {
+      const P = panels[p], den = P.ez.x * sx + P.ez.y * sy + P.ez.z * sz;
+      if (den < 1e-6) continue;
+      const t = (P.ez.x * P.c.x + P.ez.y * P.c.y + P.ez.z * P.c.z) / den;
+      if (t <= 0 || t >= bt) continue;
+      const dx = sx * t - P.c.x, dy = sy * t - P.c.y, dz = sz * t - P.c.z;
+      const u = P.ex.x * dx + P.ex.y * dy + P.ex.z * dz, v = P.ey.x * dx + P.ey.y * dy + P.ey.z * dz;
+      if (Math.abs(u) < DET / 2 && Math.abs(v) < DET / 2) { best = p; bt = t; bu = u; bv = v; }
+    }
+    tmp.push([lam, HKL[i + 3], sx, sy, sz, best, best >= 0 ? bt : 2.5, bu, bv]);
+  }
+  tmp.sort((p, q) => p[0] - q[0]);
+  NR = tmp.length;
+  RL = new Float32Array(NR); RI = new Float32Array(NR); RDX = new Float32Array(NR); RDY = new Float32Array(NR); RDZ = new Float32Array(NR);
+  RP = new Int8Array(NR); RT = new Float32Array(NR); RU = new Float32Array(NR); RV = new Float32Array(NR);
+  tmp.forEach((r, i) => { RL[i] = r[0]; RI[i] = r[1]; RDX[i] = r[2]; RDY[i] = r[3]; RDZ[i] = r[4]; RP[i] = r[5]; RT[i] = r[6]; RU[i] = r[7]; RV[i] = r[8]; });
+}
+function lowerBound(x) { let lo = 0, hi = NR; while (lo < hi) { const m = (lo + hi) >> 1; if (RL[m] < x) lo = m + 1; else hi = m; } return lo; }
+function pickReflection(lam) {
+  const tol = 0.008 * lam, a = lowerBound(lam - tol), b = lowerBound(lam + tol), n = b - a;
+  if (!n) return -1;
+  for (let k = 0; k < 3; k++) { const r = a + Math.floor(Math.random() * n); if (Math.random() < RI[r]) return r; }
+  return -1;
+}
+function nearestPanelReflection(lam) {
+  const i = lowerBound(lam);
+  for (let d = 0; d < NR; d++) {
+    for (const r of [i + d, i - 1 - d]) if (r >= 0 && r < NR && RP[r] >= 0) return r;
+    if (i + d >= NR && i - 1 - d < 0) break;
+  }
+  return -1;
+}
+
+// ======================================================================
+//  Neutrons
+// ======================================================================
+const CAP = 40000, PER_PULSE = 3000;
+const nLam = new Float32Array(CAP), nV = new Float32Array(CAP), nT0 = new Float64Array(CAP), nTs = new Float64Array(CAP);
+const nOx = new Float32Array(CAP), nOy = new Float32Array(CAP), nStop = new Float32Array(CAP);
+const nFate = new Int8Array(CAP), nPhase = new Int8Array(CAP), nPan = new Int8Array(CAP), nRide = new Uint8Array(CAP);
+const nDx = new Float32Array(CAP), nDy = new Float32Array(CAP), nDz = new Float32Array(CAP), nEnd = new Float32Array(CAP);
+const nPu = new Float32Array(CAP), nPv = new Float32Array(CAP);
+const FIELDS = [nLam, nV, nT0, nTs, nOx, nOy, nStop, nFate, nPhase, nPan, nRide, nDx, nDy, nDz, nEnd, nPu, nPv];
+let nAlive = 0;
+function kill(i) { const j = --nAlive; if (i !== j) for (const F of FIELDS) F[i] = F[j]; }
+
+let choppersOn = true;
+function setFate(i, fromS) {
+  nFate[i] = 1; nStop[i] = POS.sample;
+  if (!choppersOn) return;
+  for (const c of CH) {
+    if (c.s <= fromS) continue;
+    if (!chOpen(c, nT0[i] + c.s / nV[i])) { nFate[i] = 0; nStop[i] = c.s; return; }
+  }
+}
+function refate() { for (let i = 0; i < nAlive; i++) if (nPhase[i] === 0) setFate(i, nV[i] * (tSim - nT0[i])); }
+
+// Cold-moderator-like spectrum, φ(λ) ∝ λ⁻⁵ exp(−a/λ²), peak near 2.6 Å
+function sampleLam() {
+  const a = 4.1 * 4.1, pk = Math.sqrt(2 * a / 5), norm = Math.pow(pk, 5) * Math.exp(a / (pk * pk));
+  for (;;) { const l = 0.8 + Math.random() * 6.2; if (Math.random() < norm * Math.pow(l, -5) * Math.exp(-a / (l * l))) return l; }
+}
+function spawn(t0, lam, ox, oy, ride = 0) {
+  if (nAlive >= CAP) return -1;
+  const i = nAlive++;
+  nLam[i] = lam; nV[i] = VLAM / lam; nT0[i] = t0; nOx[i] = ox; nOy[i] = oy; nPhase[i] = 0; nRide[i] = ride; nPan[i] = -1;
+  setFate(i, -1); return i;
+}
+let tSim = 0, nextPulse = -6 * TF, detected = 0;
+function spawnPulses() {
+  while (nextPulse <= tSim + 0.002) {
+    for (let k = 0; k < PER_PULSE; k++) {
+      const r = Math.sqrt(Math.random()), a = Math.random() * TAU;
+      spawn(nextPulse + Math.random() * PULSE, sampleLam(), r * Math.cos(a), r * Math.sin(a));
+    }
+    nextPulse += TF;
+  }
+}
+
+// arrival plot
+const plot = $('plot').getContext('2d'), plotBg = $('plotbg').getContext('2d');
+const PL = { x0: 58, x1: 462, y0: 12, y1: 206, lmin: 0.5, lmax: 7 };
+{
+  const g = plotBg; g.strokeStyle = 'rgba(127,212,255,0.3)'; g.lineWidth = 2; g.strokeRect(PL.x0, PL.y0, PL.x1 - PL.x0, PL.y1 - PL.y0);
+  g.fillStyle = '#9db4c4'; g.font = '20px system-ui, sans-serif'; g.textAlign = 'right';
+  for (const l of [1, 3, 5, 7]) { const y = PL.y1 - (l - PL.lmin) / (PL.lmax - PL.lmin) * (PL.y1 - PL.y0); g.fillText(l + ' Å', PL.x0 - 8, y + 7); }
+  for (const [t, txt, al] of [[0, '0', 'center'], [TF / 2, '36', 'center'], [TF, '71 ms', 'right']]) { g.textAlign = al; g.fillText(txt, PL.x0 + t / TF * (PL.x1 - PL.x0) + (al === 'right' ? 8 : 0), PL.y1 + 26); }
+}
+function plotPoint(t, lam) {
+  const tm = ((t % TF) + TF) % TF, x = PL.x0 + tm / TF * (PL.x1 - PL.x0), y = PL.y1 - (lam - PL.lmin) / (PL.lmax - PL.lmin) * (PL.y1 - PL.y0);
+  plot.fillStyle = lamCss(lam); plot.fillRect(x - 1.5, y - 1.5, 3, 3);
+}
+
+// colours
+const STOPS = ['#9a66ff', '#5b8cff', '#4fe0ff', '#62ff8a', '#f5f04a', '#ffa040', '#ff5a4a'].map(h => new THREE.Color(h));
+const LLO = 1.0, LHI = 5.0, LUT = new Float32Array(256 * 3), CSS = [];
+for (let i = 0; i < 256; i++) {
+  const f = i / 255 * (STOPS.length - 1), j = Math.min(Math.floor(f), STOPS.length - 2), c = STOPS[j].clone().lerp(STOPS[j + 1], f - j);
+  LUT[3 * i] = c.r; LUT[3 * i + 1] = c.g; LUT[3 * i + 2] = c.b; CSS.push('#' + c.getHexString());
+}
+const lamI = l => clamp(Math.round((l - LLO) / (LHI - LLO) * 255), 0, 255);
+const lamCss = l => CSS[lamI(l)];
+
+function paintSpot(p, u, v, lam) {
+  const P = panels[p], g = P.ctx, X = (u / DET + 0.5) * PANEL_PX, Y = (0.5 - v / DET) * PANEL_PX;
+  g.globalCompositeOperation = 'lighter'; g.fillStyle = lamCss(lam);
+  g.globalAlpha = 0.25; g.beginPath(); g.arc(X, Y, 6, 0, TAU); g.fill();
+  g.globalAlpha = 0.9; g.beginPath(); g.arc(X, Y, 2.2, 0, TAU); g.fill();
+  g.globalAlpha = 1; P.dirty = true;
+}
+function gauss() { return Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(TAU * Math.random()); }
+
+// neutron points
+const pGeo = new THREE.BufferGeometry();
+const pPos = new Float32Array(CAP * 3), pCol = new Float32Array(CAP * 3);
+pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3).setUsage(THREE.DynamicDrawUsage));
+pGeo.setAttribute('color', new THREE.BufferAttribute(pCol, 3).setUsage(THREE.DynamicDrawUsage));
+const pMat = new THREE.PointsMaterial({ size: 0.06, map: dotTexture(), vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true });
+const points = new THREE.Points(pGeo, pMat); points.frustumCulled = false; scene.add(points);
+
+let ride = null;   // { phase, refl, pos: Vector3, dir: Vector3, done }
+function arrive(i) {
+  const lam = nLam[i], tS = nT0[i] + POS.sample / nV[i];
+  nTs[i] = tS; nPhase[i] = 1; plotPoint(tS, lam);
+  const r = nRide[i] ? nearestPanelReflection(lam) : pickReflection(lam);
+  if (r < 0) { nDx[i] = 0; nDy[i] = 0; nDz[i] = 1; nEnd[i] = 0.03; nPan[i] = -1; return; }
+  nDx[i] = RDX[r]; nDy[i] = RDY[r]; nDz[i] = RDZ[r]; nPan[i] = RP[r]; nEnd[i] = RT[r];
+  if (RP[r] >= 0) { const sig = 0.0025 * RT[r]; nPu[i] = RU[r] + sig * gauss(); nPv[i] = RV[r] + sig * gauss(); }
+}
+function finish(i) {
+  if (nPan[i] >= 0) {
+    paintSpot(nPan[i], nPu[i], nPv[i], nLam[i]); detected++;
+    if (nRide[i] && ride) {
+      const tof = (nTs[i] - nT0[i] + nEnd[i] / nV[i]) * 1000;
+      toast(`Detected on detector ${nPan[i] + 1}: λ = ${nLam[i].toFixed(2)} Å, ${tof.toFixed(1)} ms after leaving the moderator.`, 5000);
+      endRide();
+    }
+  } else if (nRide[i] && ride) endRide();
+}
+function updateNeutrons() {
+  let w = 0;
+  for (let i = 0; i < nAlive; i++) {
+    const age = tSim - nT0[i];
+    if (age < 0) continue;
+    const s = nV[i] * age;
+    if (nPhase[i] === 0) {
+      if (s >= nStop[i]) {
+        if (!nFate[i]) { if (nRide[i] && ride) endRide('Absorbed by a chopper disc.'); kill(i); i--; continue; }
+        arrive(i);
+      } else {
+        const h = halfAt(s); axisInto(s, nOx[i] * h, nOy[i] * h, pPos, 3 * w);
+        if (nRide[i] && ride) { ride.pos.fromArray(pPos, 3 * w); const n = nodeAt(s); ride.dir.set(n.sn, 0, n.c); ride.s = s; }
+        const k = 3 * lamI(nLam[i]); pCol[3 * w] = LUT[k]; pCol[3 * w + 1] = LUT[k + 1]; pCol[3 * w + 2] = LUT[k + 2]; w++;
+        continue;
+      }
+    }
+    const d = nV[i] * (tSim - nTs[i]);
+    if (d >= nEnd[i]) { finish(i); kill(i); i--; continue; }
+    sampleToWorld(nDx[i] * d, nDy[i] * d, nDz[i] * d, pPos, 3 * w);
+    if (nRide[i] && ride) { ride.pos.fromArray(pPos, 3 * w); ride.dir.set(SC * nDx[i] + SS * nDz[i], nDy[i], -SS * nDx[i] + SC * nDz[i]); ride.s = POS.sample + d; ride.after = true; }
+    const k = 3 * lamI(nLam[i]); pCol[3 * w] = LUT[k]; pCol[3 * w + 1] = LUT[k + 1]; pCol[3 * w + 2] = LUT[k + 2]; w++;
+  }
+  pGeo.setDrawRange(0, w);
+  pGeo.attributes.position.needsUpdate = true; pGeo.attributes.color.needsUpdate = true;
+}
+
+// ======================================================================
+//  Time
+// ======================================================================
+const SPEEDS = [1 / 50, 1 / 100, 1 / 250, 1 / 1000], BULLET = 1 / 1500;
+let speedIdx = 1, paused = false;
+function slowFactor() {
+  const base = SPEEDS[speedIdx], d = camera.position.distanceTo(SPOS);
+  const w = smooth(6, 1.6, d);
+  return Math.min(base, Math.exp(Math.log(base) * (1 - w) + Math.log(BULLET) * w));
+}
+const fmtSlow = f => '1/' + Math.round(1 / f).toLocaleString('en');
+
+// ======================================================================
+//  Camera, controls, stations
+// ======================================================================
+let yaw = Math.PI, pitch = 0;
+const keys = new Set();
+let fly = null;   // {from, to, y0, y1, p0, p1, t}
+function lookFrom(pos, at) {
+  const d = at.clone().sub(pos); return { yaw: Math.atan2(-d.x, -d.z), pitch: Math.asin(clamp(d.y / d.length(), -1, 1)) };
+}
+const lp = (x, y, z) => { const o = [0, 0, 0]; sampleToWorld(x, y, z, o, 0); return new THREE.Vector3(...o); };
+const STATIONS = [
+  { name: 'Source', pos: () => new THREE.Vector3(8.5, 6.5, -9), at: () => new THREE.Vector3(0, HB, 3) },
+  { name: 'Curved guide', pos: () => AP(10, 2.4, 1.1), at: () => AP(17.5) },
+  { name: 'Chopper 1', pos: () => AP(27.1, 1.4, 0.45), at: () => AP(POS.ch1, 0, -0.15) },
+  { name: 'Chopper 2', pos: () => AP(49.6, 1.4, 0.45), at: () => AP(POS.ch2B, 0, -0.15) },
+  { name: 'Long guide', pos: () => AP(90, 3, 1.6), at: () => AP(110) },
+  { name: 'Focusing', pos: () => AP(146.5, 1.7, 0.5), at: () => AP(151.5) },
+  { name: 'Slits', pos: () => AP(153.9, 0.9, 0.3), at: () => AP(155.6) },
+  { name: 'Sample', pos: () => lp(0.55, 0.75, -1.25), at: () => lp(0, -0.05, 0.12) },
+];
+function goStation(k) {
+  if (ride) endRide();
+  const st = STATIONS[k], to = st.pos(), L = lookFrom(to, st.at());
+  fly = { from: camera.position.clone(), to, y0: yaw, y1: yaw + (((L.yaw - yaw) % TAU) + 3 * Math.PI) % TAU - Math.PI, p0: pitch, p1: L.pitch, t: 0 };
+}
+{
+  const bar = $('stations');
+  STATIONS.forEach((st, k) => {
+    const b = document.createElement('button'); b.innerHTML = `<kbd>${k + 1}</kbd>${st.name}`;
+    b.onclick = () => goStation(k); bar.appendChild(b);
+  });
+}
+{ const st = STATIONS[STATIONS.length - 1], p = st.pos(), L = lookFrom(p, st.at()); camera.position.copy(p); yaw = L.yaw; pitch = L.pitch; }
+
+function startRide() {
+  if (ride) { endRide(); return; }
+  const [lo, hi] = BANDS[bandIdx];
+  let r = -1;
+  for (let tries = 0; tries < 400 && r < 0; tries++) {
+    const q = Math.floor(Math.random() * NR);
+    if (RP[q] >= 0 && RL[q] > lo + 0.15 && RL[q] < hi - 0.15 && RI[q] > 0.3) r = q;
+  }
+  if (r < 0) r = nearestPanelReflection((lo + hi) / 2);
+  if (r < 0) { toast('No reflection reaches a detector in this setting. Try rotating the crystal.'); return; }
+  if (nextPulse - tSim > 0.003) { tSim = nextPulse - 0.002; }
+  const i = spawn(nextPulse + PULSE / 2, RL[r], 0, 0, 1);
+  if (i < 0) return;
+  ride = { pos: AP(0), dir: new THREE.Vector3(0, 0, 1), s: 0, after: false };
+  fly = null;
+  toast(`Riding a ${RL[r].toFixed(2)} Å neutron at ${Math.round(VLAM / RL[r])} m/s. Press B or Esc to get off.`, 4000);
+}
+function endRide(msg) {
+  if (!ride) return;
+  ride = null;
+  const d = new THREE.Vector3(); camera.getWorldDirection(d);
+  yaw = Math.atan2(-d.x, -d.z); pitch = Math.asin(clamp(d.y, -1, 1));
+  for (let i = 0; i < nAlive; i++) nRide[i] = 0;
+  if (msg) toast(msg);
+}
+
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  const k = e.key.toLowerCase();
+  keys.add(e.code);
+  if (e.code.startsWith('Digit')) { const n = +e.code.slice(5); if (n >= 1 && n <= STATIONS.length) goStation(n - 1); }
+  else if (k === 'b') startRide();
+  else if (k === 'escape') endRide();
+  else if (k === 'm') act('band'); else if (k === 'c') act('chop'); else if (k === 'g') act(e.shiftKey ? 'detPrev' : 'det'); else if (k === 't') act('rot');
+  else if (k === 'x') act('cut'); else if (k === 'l') act('labels'); else if (k === '=' || k === '+') act('speed'); else if (k === 'p') act('pause');
+  else if (k === 'h') $('hud').classList.toggle('min');
+  else if (k === 'f') { fly = null; camera.position.y = 1.7; }
+});
+addEventListener('keyup', e => keys.delete(e.code));
+addEventListener('blur', () => keys.clear());
+
+// mouse look: pointer lock if allowed, otherwise drag
+let dragging = false;
+canvas.addEventListener('mousedown', () => { dragging = true; if (!document.pointerLockElement && canvas.requestPointerLock) { try { const p = canvas.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (e) {} } });
+addEventListener('mouseup', () => { dragging = false; });
+addEventListener('mousemove', e => {
+  if (ride) return;
+  if (document.pointerLockElement === canvas || dragging) { yaw -= e.movementX * 0.0022; pitch = clamp(pitch - e.movementY * 0.0022, -1.5, 1.5); fly = null; }
+});
+document.addEventListener('pointerlockchange', () => { $('hint').textContent = document.pointerLockElement ? 'Esc to release the mouse' : 'Click the scene to look around · or drag'; });
+
+// touch: left half walks, right half looks
+const touches = new Map(); let touchMove = { x: 0, y: 0 };
+canvas.addEventListener('touchstart', e => { for (const t of e.changedTouches) touches.set(t.identifier, { x: t.clientX, y: t.clientY, left: t.clientX < innerWidth / 2 }); e.preventDefault(); }, { passive: false });
+canvas.addEventListener('touchmove', e => {
+  for (const t of e.changedTouches) {
+    const s = touches.get(t.identifier); if (!s) continue;
+    if (s.left) touchMove = { x: clamp((t.clientX - s.x) / 60, -1, 1), y: clamp((t.clientY - s.y) / 60, -1, 1) };
+    else if (!ride) { yaw -= (t.clientX - s.x) * 0.005; pitch = clamp(pitch - (t.clientY - s.y) * 0.005, -1.5, 1.5); s.x = t.clientX; s.y = t.clientY; fly = null; }
+  }
+  e.preventDefault();
+}, { passive: false });
+canvas.addEventListener('touchend', e => { for (const t of e.changedTouches) { const s = touches.get(t.identifier); if (s && s.left) touchMove = { x: 0, y: 0 }; touches.delete(t.identifier); } });
+
+const _f = new THREE.Vector3(), _r = new THREE.Vector3(), _t = new THREE.Vector3();
+function updateCamera(dt) {
+  if (ride) {
+    const near = smooth(4, 0.6, ride.pos.distanceTo(SPOS));
+    const back = ride.after ? 0.22 : 1.1 - 0.75 * near, up = ride.after ? 0.05 : 0.32 - 0.24 * near;
+    _t.copy(ride.pos).addScaledVector(ride.dir, -back); _t.y += up;
+    camera.position.lerp(_t, 1 - Math.exp(-dt * 7));
+    _f.copy(ride.pos).addScaledVector(ride.dir, 1.5);
+    camera.lookAt(_f);
+    return;
+  }
+  if (fly) {
+    fly.t = Math.min(1, fly.t + dt / 1.4);
+    const e = fly.t < 0.5 ? 4 * fly.t ** 3 : 1 - (-2 * fly.t + 2) ** 3 / 2;
+    camera.position.lerpVectors(fly.from, fly.to, e);
+    yaw = fly.y0 + (fly.y1 - fly.y0) * e; pitch = fly.p0 + (fly.p1 - fly.p0) * e;
+    if (fly.t >= 1) fly = null;
+  } else {
+    const near = clamp(camera.position.distanceTo(SPOS) / 3, 0.2, 1);
+    const sp = (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 25 : 5) * near;
+    _f.set(-Math.sin(yaw), 0, -Math.cos(yaw)); _r.set(-_f.z, 0, _f.x);
+    let mf = touchMove.y ? -touchMove.y : 0, mr = touchMove.x;
+    if (keys.has('KeyW') || keys.has('ArrowUp')) mf += 1;
+    if (keys.has('KeyS') || keys.has('ArrowDown')) mf -= 1;
+    if (keys.has('KeyD') || keys.has('ArrowRight')) mr += 1;
+    if (keys.has('KeyA') || keys.has('ArrowLeft')) mr -= 1;
+    camera.position.addScaledVector(_f, mf * sp * dt).addScaledVector(_r, mr * sp * dt);
+    if (keys.has('KeyE')) camera.position.y += sp * 0.6 * dt;
+    if (keys.has('KeyQ')) camera.position.y -= sp * 0.6 * dt;
+    camera.position.y = clamp(camera.position.y, 0.15, 40);
+  }
+  camera.rotation.set(pitch, yaw, 0);
+}
+
+// ======================================================================
+//  HUD
+// ======================================================================
+const fmtBand = () => { const [a, b] = BANDS[bandIdx]; return `${a}–${b} Å`; };
+const ZONES = [
+  { to: POS.monoWindow, name: 'Target & moderator', text: () => `Protons hit a rotating tungsten target and knock neutrons out of its nuclei: spallation. A cold moderator next to the target slows them down. Each pulse lasts 2.86 ms, 14 times a second. The neutron guide starts 2 m from the moderator, inside the monolith.` },
+  { to: POS.curveOut, name: 'Curved guide', text: () => `A guide carries neutrons by total reflection from mirror-coated walls, 45 × 45 mm inside. Here ${NSEG} straight pieces, each 0.5 m long and turned by 0.035°, bend the beam by ${BEND.toFixed(1)}° (radius ≈ ${Math.round(R_CURVE)} m). No straight line fits through more than ${LOS.toFixed(0)} m of this curve, so there is no direct view from the sample back to the moderator: fast neutrons and gammas from the target end up in shielding. The outer wall has m = 3 coating; the others have m = 1.` },
+  { to: 40, name: 'Bandwidth chopper', text: () => { const [a, b] = chWindow(CH[0]); return `A 0.7 m disc turns once per pulse at 14 Hz. Its single 77.7° opening passes the beam from ${a.toFixed(1)} to ${b.toFixed(1)} ms after each pulse, so only ${fmtBand()} gets through. Neutrons outside that band hit the disc and stop here.`; } },
+  { to: 75, name: 'Double-disc chopper', text: () => { const a = chWindow(CH[1]), b = chWindow(CH[2]); return `Two discs 25 mm apart, each with a 140° opening. Disc A opens for the fastest neutrons in the band (from ${a[0].toFixed(1)} ms); disc B closes behind the slowest (at ${b[1].toFixed(1)} ms). Their overlap trims the band edges. That keeps slow neutrons from one pulse out of the next frame.`; } },
+  { to: POS.ellIn, name: 'Long straight guide', text: () => `92.8 m of straight m = 1 guide. Length is what gives time-of-flight resolution. A 1.8 Å neutron takes ${(POS.sample * 1.8 / VLAM * 1000).toFixed(0)} ms to reach the sample, a whole 71 ms frame, so one frame holds a band of about ${(VLAM / (NU * POS.sample)).toFixed(2)} Å. The model's band is 1.75 Å wide.` },
+  { to: POS.ellOut, name: 'Elliptic focusing guide', text: () => `The last 10 m follow an ellipse and narrow from 45 to ${(ELL.exitW * 1000).toFixed(0)} mm. This concentrates the beam toward a crystal only millimetres across.` },
+  { to: POS.sample - 0.45, name: 'Slits & scrapers', text: () => `Two adjustable slits (50 mm in the model), three fixed 30 mm scrapers and a pinhole 1 cm before the sample set the size and divergence of the beam.` },
+  { to: 1e9, name: 'Sample & detectors', text: () => `The crystal is bathed in the whole band at once. Every reflection whose Bragg condition falls in the band diffracts, each at its own wavelength and so at its own arrival time: time-of-flight Laue. Three 51 × 51 cm Gd-GEM detectors (1280 × 1280 pixels) on robot arms record where and when each neutron lands. Time runs slower here so you can follow it.` },
+];
+let zoneIdx = -1;
+function updateHud() {
+  const p = camera.position;
+  const dS = p.distanceTo(SPOS);
+  const s = dS < 2.2 ? 1e8 : p.z;
+  const zi = ZONES.findIndex(z => s < z.to);
+  if (zi !== zoneIdx) { zoneIdx = zi; $('zname').textContent = ZONES[zi].name; $('ztext').textContent = ZONES[zi].text(); }
+  $('pos').textContent = dS < 2.2 ? `${(dS * 100).toFixed(0)} cm from the crystal` : `${p.z.toFixed(1)} m from the moderator`;
+  $('count').textContent = detected.toLocaleString('en');
+  const f = slowFactor();
+  $('b-speed').textContent = paused ? 'paused' : (f < SPEEDS[speedIdx] * 0.95 ? `${fmtSlow(f)} near sample` : `${fmtSlow(f)} speed`);
+}
+function refreshButtons() {
+  $('b-band').textContent = fmtBand();
+  $('b-chop').textContent = choppersOn ? 'Running' : 'Parked open';
+  $('b-det').value = String(configNo);
+  $('b-rot').textContent = `φ = ${phi}°`;
+  $('b-cut').textContent = cut.visible ? 'Walls on' : 'Cut away';
+  $('b-labels').textContent = labels.visible ? 'On' : 'Off';
+  $('b-pause').textContent = paused ? 'Resume' : 'Running';
+  zoneIdx = -1;
+}
+let toastTimer;
+function toast(msg, ms = 3500) { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), ms); }
+function act(a) {
+  if (a === 'band') {
+    bandIdx = (bandIdx + 1) % BANDS.length; phaseChoppers(); refate();
+    const w = chWindow(CH[0]); toast(`Choppers re-phased for ${fmtBand()}. Chopper 1 now opens ${w[0].toFixed(1)}–${w[1].toFixed(1)} ms after each pulse.`, 4500);
+  } else if (a === 'chop') {
+    choppersOn = !choppersOn; refate();
+    toast(choppersOn ? `Choppers running: only ${fmtBand()} reaches the sample.` : 'Choppers parked open: the whole spectrum gets through, and slow neutrons from one pulse arrive during the next. Watch the arrival plot.', 5000);
+  } else if (a === 'det' || a === 'detPrev' || typeof a === 'number') {
+    configNo = typeof a === 'number' ? a : a === 'det' ? configNo % 11 + 1 : (configNo + 9) % 11 + 1;
+    buildDetectors(); buildReflections();
+    toast(`Detector configuration ${configNo}: panels ${CONFIGS[configNo].map(c => (Math.hypot(c[0], c[1], c[2]) * 100).toFixed(0)).join(', ')} cm from the crystal.`);
+  } else if (a === 'rot') {
+    phi = (phi + 15) % 360; buildReflections(); clearPanels();
+    toast(`Crystal turned to φ = ${phi}° about the vertical axis. A new set of reflections meets the Bragg condition.`);
+  } else if (a === 'cut') cut.visible = !cut.visible;
+  else if (a === 'labels') { labels.visible = !labels.visible; sampleLabels.visible = labels.visible; detG.children.forEach(o => { if (o.userData.isLabel) o.visible = labels.visible; }); }
+  else if (a === 'speed') { speedIdx = (speedIdx + 1) % SPEEDS.length; toast(`Time runs at ${fmtSlow(SPEEDS[speedIdx])} of real speed (slower still near the sample).`); }
+  else if (a === 'pause') paused = !paused;
+  else if (a === 'ride') startRide();
+  refreshButtons();
+}
+{
+  const sel = $('b-det');
+  for (let n = 1; n <= 11; n++) sel.add(new Option(`Config ${n}`, String(n)));
+  sel.addEventListener('change', () => { act(+sel.value); sel.blur(); });
+}
+document.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', () => { act(b.dataset.act); b.blur(); }));
+
+// ======================================================================
+//  Main loop
+// ======================================================================
+cut.visible = false;
+buildDetectors(); buildReflections(); refreshButtons();
+// warm up so the beamline is already full
+for (let k = 0; k < 60; k++) { tSim += 0.006; spawnPulses(); updateNeutrons(); }
+
+function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
+addEventListener('resize', resize); resize();
+
+let last = performance.now(), fadeT = 0;
+function frame(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  updateCamera(dt);
+  if (!paused) tSim += dt * slowFactor();
+  spawnPulses(); updateNeutrons();
+  for (const { c, spin } of discs) spin.rotation.z = choppersOn ? chAngle(c, tSim) : 0;
+  wheel.rotation.y += dt * 0.4;
+  const dS = camera.position.distanceTo(SPOS);
+  pMat.size = ride ? 0.012 + 0.03 * smooth(1, 12, dS) : 0.004 + 0.1 * smooth(0.15, 12, dS);
+  fadeT += dt;
+  if (fadeT > 0.5) {
+    fadeT = 0;
+    for (const p of panels) { p.ctx.globalCompositeOperation = 'source-over'; p.ctx.fillStyle = 'rgba(13,20,27,0.02)'; p.ctx.fillRect(0, 0, PANEL_PX, PANEL_PX); p.dirty = true; }
+    plot.globalCompositeOperation = 'destination-out'; plot.fillStyle = 'rgba(0,0,0,0.06)'; plot.fillRect(0, 0, 472, 248); plot.globalCompositeOperation = 'source-over';
+  }
+  for (const p of panels) if (p.dirty) { p.tex.needsUpdate = true; p.dirty = false; }
+  updateHud();
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+$('go').onclick = () => { $('intro').classList.add('gone'); $('hud').classList.remove('hidden'); setTimeout(() => $('intro').remove(), 500); };
+</script>
+</body>
+</html>
